@@ -72,7 +72,7 @@ video{width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius
 <body>
 <header><div class="ancho">
   <div class="titulo"><h1>Alacena</h1><span id="estado" role="status"></span><button id="bAjustes">Ajustes</button></div>
-  <nav><button data-vista="alacena" aria-current="page">Productos</button><button data-vista="compras">Compras <span id="nCompras"></span></button></nav>
+  <nav><button data-vista="alacena" aria-current="page">Productos</button><button data-vista="vencer">Por vencer <span id="nVencer"></span></button><button data-vista="compras">Compras <span id="nCompras"></span></button></nav>
 </div></header>
 
 <main class="ancho">
@@ -84,6 +84,7 @@ video{width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius
     </div>
     <div id="lista"></div>
   </section>
+  <section id="vencer" hidden></section>
   <section id="compras" hidden>
     <form id="fCompra" class="fila"><input class="crece" id="compraNombre" placeholder="Anotar algo más" aria-label="Anotar algo más" maxlength="120" required><button class="boton">Anotar</button></form>
     <div id="listaCompras"></div>
@@ -259,6 +260,7 @@ function pintar(){
   pronto.sort((a,b)=>venceEn(a)-venceEn(b));
   const partes=[['Vence pronto',pronto],['Se está acabando',poco],['Todo lo demás',resto]].filter(x=>x[1].length).map(([t,l])=>bloque(t,l.map(filaProducto)));
   $('#lista').replaceChildren(...(partes.length?partes:[el('p',{className:'vacio',textContent:datos.productos.length?'Ningún producto coincide con la búsqueda.':'Todavía no hay productos. Escanea el primero para empezar.'})]));
+  pintarVencer();
   // Compras
   const falta=datos.productos.filter(faltaDe).sort((a,b)=>a.nombre.localeCompare(b.nombre,'es'));
   const auto=falta.map(p=>{ const b=el('button',{className:'boton',textContent:'Lo compré'}); b.onclick=()=>abrirProducto({modo:'sumar',p}); return el('li',{},el('div',{className:'prod'},el('b',{textContent:p.nombre}),el('small',{textContent:[p.marca,total(p.id)?(total(p.id)===1?'Queda ':'Quedan ')+conUnidad(total(p.id),p.unidad):'No queda'].filter(Boolean).join(' · ')})),b); });
@@ -266,6 +268,31 @@ function pintar(){
   const cs=[]; if(auto.length)cs.push(bloque('Falta en la casa',auto)); if(mano.length)cs.push(bloque('Anotado a mano',mano));
   $('#listaCompras').replaceChildren(...(cs.length?cs:[el('p',{className:'vacio',textContent:'No falta nada por ahora.'})]));
   $('#nCompras').textContent=falta.length+mano.length?'('+(falta.length+mano.length)+')':'';
+}
+// Una fila por fecha: dos leches con fechas distintas salen por separado.
+const TRAMOS=[['Ya vencidos',-Infinity,-1],['De hoy a 3 días',0,3],['En 4 a 7 días',4,7],['En 8 a 14 días',8,14],['En 15 a 30 días',15,30]];
+function pintarVencer(){
+  const filas=[]; let sinFecha=0;
+  for(const p of datos.productos) for(const l of lotesDe(p.id)){ const f=fechaReal(l); f?filas.push({p,l,f,n:dias(f)}):sinFecha++; }
+  filas.sort((a,b)=>a.n-b.n||a.p.nombre.localeCompare(b.p.nombre,'es'));
+  const partes=TRAMOS.map(([t,a,b])=>[t,filas.filter(x=>x.n>=a&&x.n<=b)]).filter(x=>x[1].length).map(([t,xs])=>bloque(t,xs.map(filaVence)));
+  if(!partes.length) partes.push(el('p',{className:'vacio',textContent:'Nada vence en los próximos 30 días.'}));
+  if(sinFecha) partes.push(el('p',{className:'nota',textContent:sinFecha===1?'Hay 1 producto sin fecha de vencimiento, así que no puede aparecer aquí.':'Hay '+sinFecha+' productos sin fecha de vencimiento, así que no pueden aparecer aquí.'}));
+  $('#vencer').replaceChildren(...partes);
+  const urgentes=filas.filter(x=>x.n<=7).length;
+  $('#nVencer').textContent=urgentes?'('+urgentes+')':'';
+}
+function filaVence({p,l,f,n}){
+  const info=el('button',{className:'prod'},el('b',{textContent:p.nombre}),
+    el('small',{textContent:[conUnidad(l.cantidad,p.unidad)+(l.abierto?' (abierto)':''),p.lugar,f.split('-').reverse().join('/')].join(' · ')}),
+    el('span',{className:'marca'+(n<0?' mal':''),textContent:textoVence(n)}));
+  info.onclick=()=>abrirProducto({modo:'editar',p});
+  const b=el('button',{className:'boton',textContent:'Quitar'}); b.setAttribute('aria-label','Quitar '+p.nombre+' que vence el '+f);
+  b.onclick=async()=>{ b.disabled=true; try{
+    await pedir('editar',{producto:p,lotes:[{id:l.id,cantidad:0,vencimiento:l.vencimiento,abierto:l.abierto}]});
+    avisar('Quitado: '+conUnidad(l.cantidad,p.unidad)+' de '+p.nombre,()=>pedir('deshacerUso',{productoId:p.id,usado:[{cantidad:l.cantidad,vencimiento:l.vencimiento,abierto:l.abierto}]}).catch(e=>avisar(e.message)));
+  }catch(e){ avisar(e.message); pintar(); } };
+  return el('li',{},info,b);
 }
 let tAviso;
 function avisar(txt, deshacer){
@@ -278,7 +305,7 @@ async function conBoton(d,b,fn){ error(d); b.disabled=true; try{ await fn(); }ca
 document.querySelectorAll('[data-cerrar]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x===b?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));
-  $('#alacena').hidden=b.dataset.vista!=='alacena'; $('#compras').hidden=b.dataset.vista!=='compras'; scrollTo(0,0);
+  for(const v of ['alacena','vencer','compras']) $('#'+v).hidden=b.dataset.vista!==v; scrollTo(0,0);
 });
 ['#buscar','#fLugar','#fCat'].forEach(s=>$(s).addEventListener('input',pintar));
 
