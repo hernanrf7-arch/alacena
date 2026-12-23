@@ -115,9 +115,19 @@ video{width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius
 <dialog id="dConocido"><div class="caja">
   <h2 id="cNombre"></h2><p class="nota" id="cQueda"></p>
   <p class="error" role="alert" hidden></p>
-  <div class="fila"><button class="boton crece" id="cUsar">Usé uno</button><button class="boton ppal crece" id="cAgregar">Agregar más</button></div>
-  <div class="fila"><button class="boton crece" data-cerrar>Cerrar</button></div>
+  <div class="fila"><button class="boton crece" id="cUsar">Terminé uno</button><button class="boton ppal crece" id="cAgregar">Agregar más</button></div>
+  <div class="fila"><button class="boton crece" data-cerrar>Cerrar</button><button class="boton crece" id="cAbrir">Abrí uno</button></div>
 </div></dialog>
+
+<dialog id="dAbrir"><form class="caja">
+  <h2 id="aTitulo"></h2><p class="nota">Mira el envase: suele decir "una vez abierto, consumir dentro de X días".</p>
+  <div class="dos">
+    <label>Días que dura abierto<input name="dias" type="number" inputmode="numeric" min="1" step="1" required></label>
+    <label>Se abrió el<input name="fecha" type="date" required></label>
+  </div>
+  <p class="error" role="alert" hidden></p>
+  <div class="fila"><button type="button" class="boton" data-cerrar>Cancelar</button><button class="boton ppal crece">Marcar abierto</button></div>
+</form></dialog>
 
 <dialog id="dProducto"><form class="caja">
   <h2 id="pTitulo"></h2><p class="nota" id="pNota"></p>
@@ -130,6 +140,7 @@ video{width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius
       <label>Se cuenta en<select name="unidad"></select></label>
     </div>
     <label>Pasa a Compras si queda menos de (0 = nunca)<input name="minimo" type="number" inputmode="decimal" min="0" step="any" required></label>
+    <label>Días que dura una vez abierto (opcional)<input name="dias_abierto" type="number" inputmode="numeric" min="0" step="1"></label>
   </div>
   <div class="dos" id="pNuevo">
     <label>Cantidad que agregas<input name="cantidad" type="number" inputmode="decimal" min="0.001" step="any"></label>
@@ -138,6 +149,7 @@ video{width:100%;aspect-ratio:4/3;object-fit:cover;background:#000;border-radius
   <div id="pLotes"></div>
   <p class="error" role="alert" hidden></p>
   <div class="fila"><button type="button" class="boton" data-cerrar>Cancelar</button><button class="boton ppal crece">Guardar</button></div>
+  <div class="fila" id="pAbrirCaja"><button type="button" class="boton crece" id="pAbrir">Abrí uno</button></div>
   <div class="fila" id="pBorrarCaja"><button type="button" class="boton peligro crece" id="pBorrar">Eliminar producto</button></div>
 </form></dialog>
 
@@ -193,10 +205,19 @@ function actualizar(){
 const hoy = () => { const d=new Date(); return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()); };
 const dias = f => { const [a,m,d]=f.split('-').map(Number); return Math.round((Date.UTC(a,m-1,d)-hoy())/864e5); };
 const num = n => Number(n).toLocaleString('es-CL',{maximumFractionDigits:3});
-const lotesDe = id => datos.lotes.filter(l=>l.producto_id===id && l.cantidad>0).sort((a,b)=>(a.vencimiento||'9999').localeCompare(b.vencimiento||'9999'));
+// Fecha real de un grupo: la del envase o la de "abierto + días que dura", la que llegue antes.
+function fechaReal(l){
+  const p=datos.productos.find(x=>x.id===l.producto_id), fs=l.vencimiento?[l.vencimiento]:[];
+  if(l.abierto && p?.dias_abierto>0){ const [a,m,d]=l.abierto.split('-').map(Number); fs.push(new Date(Date.UTC(a,m-1,d+p.dias_abierto)).toISOString().slice(0,10)); }
+  return fs.sort()[0]||'';
+}
+const lotesDe = id => datos.lotes.filter(l=>l.producto_id===id && l.cantidad>0).sort((a,b)=>(fechaReal(a)||'9999').localeCompare(fechaReal(b)||'9999'));
+const cerrados = id => lotesDe(id).filter(l=>!l.abierto);
+const corta = f => f.split('-').reverse().slice(0,2).join('/');
+const detalle = l => num(l.cantidad)+(l.abierto?' abierto':'')+(fechaReal(l)?' hasta '+corta(fechaReal(l)):l.abierto?'':' sin fecha');
 const total = id => Math.round(lotesDe(id).reduce((s,l)=>s+l.cantidad,0)*1000)/1000;
 const faltaDe = p => p.minimo>0 && total(p.id)<p.minimo;
-const venceEn = p => { const l=lotesDe(p.id).find(x=>x.vencimiento); return l ? dias(l.vencimiento) : null; };
+const venceEn = p => { const f=lotesDe(p.id).map(fechaReal).find(Boolean); return f ? dias(f) : null; };
 const normal = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const codigoNormal = v => { const s=String(v).replace(/\D/g,''); return s.length===12 ? '0'+s : s; };
 const conUnidad = (n,u) => num(n)+' '+(n===1 && /s$/.test(u) ? (u==='unidades'?'unidad':u.slice(0,-1)) : u);
@@ -219,10 +240,11 @@ function opciones(sel, lista, valor, todos){
 function filaProducto(p){
   const n=total(p.id), v=venceEn(p);
   const info=el('button',{className:'prod'}, el('b',{textContent:p.nombre}), el('small',{textContent:[p.marca,p.lugar].filter(Boolean).join(' · ')}));
+  const ls=lotesDe(p.id); if(ls.length>1||ls.some(l=>l.abierto)) info.append(el('small',{textContent:ls.map(detalle).join(' · ')}));
   if(v!==null && v<=DIAS_AVISO) info.append(el('span',{className:'marca'+(v<0?' mal':''),textContent:textoVence(v)}));
   else if(faltaDe(p)) info.append(el('span',{className:'marca',textContent:n?'Queda poco':'Se acabó'}));
   info.onclick=()=>abrirProducto({modo:'editar',p});
-  const menos=el('button',{className:'mas',textContent:'−',disabled:!n}); menos.setAttribute('aria-label','Usé uno de '+p.nombre); menos.onclick=()=>{menos.disabled=true;usar(p).catch(e=>avisar(e.message)).finally(pintar);};
+  const menos=el('button',{className:'mas',textContent:'−',disabled:!n}); menos.setAttribute('aria-label','Terminé uno de '+p.nombre); menos.onclick=()=>{menos.disabled=true;usar(p).catch(e=>avisar(e.message)).finally(pintar);};
   const mas=el('button',{className:'mas',textContent:'+'}); mas.setAttribute('aria-label','Agregar '+p.nombre); mas.onclick=()=>abrirProducto({modo:'sumar',p});
   return el('li',{},info,menos,el('span',{className:'cant'},num(n),el('small',{textContent:p.unidad})),mas);
 }
@@ -263,7 +285,7 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 /* ---------- Acciones ---------- */
 async function usar(p){
   const r=await pedir('usar',{productoId:p.id,cantidad:1});
-  avisar('Usaste '+conUnidad(r.usado.reduce((s,u)=>s+u.cantidad,0),p.unidad)+' de '+p.nombre,()=>pedir('deshacerUso',{productoId:p.id,usado:r.usado}).catch(e=>avisar(e.message)));
+  avisar('Descontado: '+conUnidad(r.usado.reduce((s,u)=>s+u.cantidad,0),p.unidad)+' de '+p.nombre,()=>pedir('deshacerUso',{productoId:p.id,usado:r.usado}).catch(e=>avisar(e.message)));
 }
 $('#fCompra').onsubmit=async e=>{ e.preventDefault(); const i=$('#compraNombre'), b=e.target.querySelector('button'); b.disabled=true; try{ await pedir('compraAgregar',{nombre:i.value}); i.value=''; }catch(x){ avisar(x.message); }finally{ b.disabled=false; } };
 
@@ -275,26 +297,39 @@ function abrirProducto({modo,p={},nota=''}){
   $('#pNota').textContent=nota||(p.codigo&&modo!=='sumar'?'Código '+p.codigo:'');
   $('#pDatos').hidden=modo==='sumar'; $('#pNuevo').hidden=modo==='editar'; $('#pBorrarCaja').hidden=modo!=='editar';
   for(const c of $('#pDatos').querySelectorAll('input,select')) c.disabled=modo==='sumar';
-  f.nombre.value=p.nombre||''; f.marca.value=p.marca||''; f.minimo.value=p.minimo??1;
+  f.nombre.value=p.nombre||''; f.marca.value=p.marca||''; f.minimo.value=p.minimo??1; f.dias_abierto.value=p.dias_abierto||'';
+  $('#pAbrirCaja').hidden=modo!=='editar'||!cerrados(p.id).length;
   opciones(f.categoria,CATEGORIAS,p.categoria||'Otros'); opciones(f.lugar,LUGARES,p.lugar||'Alacena'); opciones(f.unidad,UNIDADES,p.unidad||'unidades');
   f.cantidad.disabled=modo==='editar'; f.cantidad.required=modo!=='editar'; f.cantidad.value=1; f.vencimiento.value='';
   $('#pLotes').replaceChildren(...(modo!=='editar'?[]:lotesDe(p.id).map((l,i)=>{
     const c=el('input',{type:'number',min:'0',step:'any',value:l.cantidad,inputMode:'decimal',required:true}), v=el('input',{type:'date',value:l.vencimiento});
     c.dataset.lote=l.id; v.dataset.vence=l.id;
-    return el('div',{className:'dos'},el('label',{},'Cantidad'+(i?' (grupo '+(i+1)+')':''),c),el('label',{},'Vence el',v));
+    return el('div',{className:'dos'},el('label',{},'Cantidad'+(i?' (grupo '+(i+1)+')':''),c),el('label',{},'Vence el',v),...(l.abierto?[(()=>{const a=el('input',{type:'date',value:l.abierto}); a.dataset.abierto=l.id; return el('label',{},'Se abrió el',a);})()]:[]));
   })));
   error(d); if(!d.open)d.showModal();
 }
 $('#dProducto form').onsubmit=e=>{
   e.preventDefault(); const d=$('#dProducto'), f=e.target.elements, {modo,p}=ficha;
-  const campos={id:p.id||'',codigo:p.codigo||'',nombre:f.nombre.value,marca:f.marca.value,categoria:f.categoria.value,lugar:f.lugar.value,unidad:f.unidad.value,minimo:Number(f.minimo.value)};
+  const campos={id:p.id||'',codigo:p.codigo||'',nombre:f.nombre.value,marca:f.marca.value,categoria:f.categoria.value,lugar:f.lugar.value,unidad:f.unidad.value,minimo:Number(f.minimo.value),dias_abierto:Number(f.dias_abierto.value)};
   conBoton(d,e.submitter||d.querySelector('.ppal'),async()=>{
-    if(modo==='editar') await pedir('editar',{producto:campos,lotes:[...$('#pLotes').querySelectorAll('[data-lote]')].map(i=>({id:i.dataset.lote,cantidad:Number(i.value),vencimiento:$('#pLotes [data-vence="'+i.dataset.lote+'"]').value}))});
+    if(modo==='editar') await pedir('editar',{producto:campos,lotes:[...$('#pLotes').querySelectorAll('[data-lote]')].map(i=>({id:i.dataset.lote,cantidad:Number(i.value),vencimiento:$('#pLotes [data-vence="'+i.dataset.lote+'"]').value,abierto:$('#pLotes [data-abierto="'+i.dataset.lote+'"]')?.value||''}))});
     else await pedir('agregar',{producto:campos,cantidad:Number(f.cantidad.value),vencimiento:f.vencimiento.value});
     d.close(); avisar(modo==='editar'?'Cambios guardados':'Agregado: '+campos.nombre);
   });
 };
 $('#pBorrar').onclick=e=>{ if(confirm('¿Eliminar '+ficha.p.nombre+' y todo su registro? No se puede deshacer.')) conBoton($('#dProducto'),e.target,async()=>{ await pedir('borrar',{productoId:ficha.p.id}); $('#dProducto').close(); avisar('Producto eliminado'); }); };
+let porAbrir;
+function abrirUno(p){
+  porAbrir=p; const d=$('#dAbrir'), f=d.querySelector('form').elements, h=new Date();
+  $('#aTitulo').textContent='Abrí '+p.nombre; f.dias.value=p.dias_abierto||'';
+  f.fecha.value=h.getFullYear()+'-'+String(h.getMonth()+1).padStart(2,'0')+'-'+String(h.getDate()).padStart(2,'0');
+  error(d); d.showModal();
+}
+$('#pAbrir').onclick=()=>{ $('#dProducto').close(); abrirUno(ficha.p); };
+$('#dAbrir form').onsubmit=e=>{
+  e.preventDefault(); const d=$('#dAbrir'), f=e.target.elements, p=porAbrir;
+  conBoton(d,e.submitter||d.querySelector('.ppal'),async()=>{ await pedir('abrir',{productoId:p.id,dias:Number(f.dias.value),fecha:f.fecha.value}); d.close(); avisar('Marcado como abierto: '+p.nombre); });
+};
 $('#bManual').onclick=()=>conectado()?abrirProducto({modo:'nuevo'}):abrirAjustes();
 
 /* ---------- Escáner ---------- */
@@ -341,7 +376,8 @@ async function leido(bruto){
   if(p){
     const d=$('#dConocido'), n=total(p.id); error(d);
     $('#cNombre').textContent=p.nombre; $('#cQueda').textContent=n?(n===1?'Queda ':'Quedan ')+conUnidad(n,p.unidad)+'.':'No queda ninguno.';
-    $('#cUsar').disabled=!n;
+    $('#cUsar').disabled=!n; $('#cAbrir').disabled=!cerrados(p.id).length;
+    $('#cAbrir').onclick=()=>{ d.close(); abrirUno(p); };
     $('#cUsar').onclick=async e=>{ await conBoton(d,e.target,async()=>{ await usar(p); d.close(); }); };
     $('#cAgregar').onclick=()=>{ d.close(); abrirProducto({modo:'sumar',p}); };
     d.showModal(); return;
